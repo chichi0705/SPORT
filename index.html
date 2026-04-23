@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>二年級大會舞進退場動態示意圖</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #2d5a27;
+            font-family: sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        #drumOverlay {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            z-index: 100;
+            pointer-events: none;
+        }
+        .drum-beat {
+            font-size: 48px;
+            font-weight: bold;
+            color: #fbbf24;
+            text-shadow: 2px 2px 10px rgba(0,0,0,0.8);
+            margin-bottom: 10px;
+            background: rgba(0,0,0,0.4);
+            padding: 10px 30px;
+            border-radius: 50px;
+            display: inline-block;
+        }
+        .drum-desc {
+            font-size: 24px;
+            color: white;
+            background: rgba(0,0,0,0.6);
+            padding: 5px 20px;
+            border-radius: 10px;
+        }
+        .step-indicator {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 15px;
+            border-radius: 10px;
+            font-size: 14px;
+            max-width: 250px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+        <div class="flex gap-2">
+            <button id="entranceBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-full font-bold shadow-lg transition">
+                🚀 開始進場流程
+            </button>
+            <button id="exitBtn" class="bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-full font-bold shadow-lg transition">
+                🏃 開始退場流程
+            </button>
+            <button id="resetBtn" class="bg-gray-600 hover:bg-gray-700 text-white px-6 py-2 rounded-full font-bold shadow-lg transition">
+                🔄 重設
+            </button>
+        </div>
+        <div id="statusTag" class="text-white font-bold px-4 py-1 bg-black/30 rounded-lg inline-block self-start">
+            等待指令中...
+        </div>
+    </div>
+
+    <div id="drumOverlay" class="hidden">
+        <div id="beatText" class="drum-beat">咚！</div><br>
+        <div id="beatDesc" class="drum-desc">代表面向進場方向</div>
+    </div>
+
+    <div class="step-indicator">
+        <h3 class="font-bold border-b mb-2">當前動作指令</h3>
+        <div id="stepList" class="text-gray-700">尚未開始</div>
+    </div>
+
+    <canvas id="fieldCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('fieldCanvas');
+        const ctx = canvas.getContext('2d');
+        const entranceBtn = document.getElementById('entranceBtn');
+        const exitBtn = document.getElementById('exitBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const drumOverlay = document.getElementById('drumOverlay');
+        const beatText = document.getElementById('beatText');
+        const beatDesc = document.getElementById('beatDesc');
+        const statusTag = document.getElementById('statusTag');
+        const stepList = document.getElementById('stepList');
+
+        let width, height;
+        let students = [];
+        let isAnimating = false;
+        const classNames = ['201', '202', '203', '204', '205', '206', '207'];
+        
+        const girlsPerClass = 8;
+        const boysPerClass = 10;
+        const studentsPerClass = girlsPerClass + boysPerClass; 
+        const rowsPerClass = 2;
+        const horizontalSpacing = 110;
+        
+        const tightSpacingX = 25;
+        const tightSpacingY = 22;
+        const danceSpacingX = 45;
+        const danceSpacingY = 40;
+
+        function init() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            resetAll();
+        }
+
+        function resetAll() {
+            students = [];
+            isAnimating = false;
+            drumOverlay.classList.add('hidden');
+            statusTag.innerText = "等待指令中...";
+            stepList.innerText = "尚未開始";
+            
+            const startX = (width - (classNames.length - 1) * horizontalSpacing) / 2; 
+
+            classNames.forEach((name, classIdx) => {
+                const classBaseX = startX + (classIdx * horizontalSpacing);
+                for (let i = 0; i < studentsPerClass; i++) {
+                    const row = i % rowsPerClass;
+                    const posInRow = Math.floor(i / rowsPerClass);
+                    const isGirl = i >= boysPerClass;
+                    
+                    const initialX = classBaseX + (row * tightSpacingX);
+                    const initialY = 70 + (posInRow * 12);
+
+                    students.push({
+                        class: name,
+                        classIdx: classIdx,
+                        classBaseX: classBaseX,
+                        row: row,
+                        posInRow: posInRow,
+                        x: initialX,
+                        y: initialY,
+                        targetX: initialX,
+                        targetY: initialY,
+                        isGirl: isGirl,
+                        label: isGirl ? "女" : "男",
+                        isReady: false,
+                        scale: 1,
+                        facing: 'up'
+                    });
+                }
+            });
+        }
+
+        async function runSequence(steps) {
+            isAnimating = true;
+            for (let step of steps) {
+                if (!isAnimating) break;
+                
+                statusTag.innerText = `執行中: ${step.desc}`;
+                stepList.innerText = step.desc;
+                drumOverlay.classList.remove('hidden');
+                beatText.innerText = step.beat;
+                beatDesc.innerText = step.desc;
+                
+                if (step.action) step.action();
+                
+                await new Promise(r => setTimeout(r, step.duration || 2000));
+                drumOverlay.classList.add('hidden');
+            }
+            isAnimating = false; // 流程結束後解除鎖定
+        }
+
+        const entranceSteps = [
+            { beat: "咚！", desc: "1. 面向進場方向", action: () => students.forEach(s => s.facing = 'left'), duration: 1500 },
+            { beat: "咚、咚", desc: "2. 準備跑步 (雙手放腰間)", action: () => students.forEach(s => s.isReady = true), duration: 2000 },
+            { 
+                beat: "咚咚咚咚...", desc: "3. 開始跑步", 
+                action: () => {
+                    const midLineY = height / 2;
+                    students.forEach(s => {
+                        const boyLastIdxInRow = Math.floor((boysPerClass - 1) / rowsPerClass);
+                        s.targetY = midLineY + (s.posInRow - boyLastIdxInRow) * tightSpacingY;
+                        s.targetX = s.classBaseX + (s.row * tightSpacingX);
+                        s.isReady = false;
+                        s.facing = 'down';
+                    });
+                }, 
+                duration: 4000 
+            },
+            { beat: "咚--咚", desc: "4. 動作結束", action: () => {}, duration: 1500 },
+            { 
+                beat: "咚咚咚", desc: "5. 散開成大會舞隊型 (拉開間距)", 
+                action: () => {
+                    const midLineY = height / 2;
+                    students.forEach(s => {
+                        const boyLastIdxInRow = Math.floor((boysPerClass - 1) / rowsPerClass);
+                        s.targetX = s.classBaseX + (s.row * danceSpacingX) - 10;
+                        s.targetY = midLineY + (s.posInRow - boyLastIdxInRow) * danceSpacingY;
+                    });
+                }, 
+                duration: 3000 
+            },
+            { beat: "咚--咚", desc: "6. 手放下 (動作結束)", action: () => {}, duration: 1500 },
+            { beat: "咚！", desc: "7. 面向司令台", action: () => students.forEach(s => s.facing = 'down'), duration: 1500 }
+        ];
+
+        const exitSteps = [
+            { beat: "咚！", desc: "1. 面向退場方向 (後方)", action: () => students.forEach(s => s.facing = 'up'), duration: 1500 },
+            { beat: "咚、咚", desc: "2. 準備跑步 (雙手放腰間)", action: () => students.forEach(s => s.isReady = true), duration: 2000 },
+            { 
+                beat: "咚咚咚咚...", desc: "3. 開始跑步 (向後退場)", 
+                action: () => {
+                    students.forEach(s => {
+                        s.targetY = -150; // 跑出畫面最上方 (聖火台方向)
+                        s.isReady = false;
+                    });
+                }, 
+                duration: 4000 
+            },
+            { beat: "咚--咚", desc: "4. 動作結束 (退場完畢)", action: () => {}, duration: 1500 }
+        ];
+
+        function update() {
+            students.forEach(s => {
+                s.x += (s.targetX - s.x) * 0.06;
+                s.y += (s.targetY - s.y) * 0.06;
+
+                if (s.isReady) {
+                    s.scale = 1 + Math.sin(Date.now() * 0.01) * 0.1;
+                } else {
+                    s.scale = 1;
+                }
+            });
+        }
+
+        function drawField() {
+            ctx.fillStyle = '#2d5a27';
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(width / 2 - 60, 10, 120, 35);
+            ctx.fillStyle = '#f97316';
+            ctx.beginPath(); ctx.arc(width/2, 15, 14, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText("聖火台", width / 2, 70);
+
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(width / 2 - 250, height - 70, 500, 70);
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 26px sans-serif';
+            ctx.fillText("司 令 台", width / 2, height - 25);
+
+            ctx.setLineDash([15, 10]);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(0, height / 2); ctx.lineTo(width, height / 2); ctx.stroke();
+            ctx.setLineDash([]);
+
+            classNames.forEach((name, idx) => {
+                const x = ((width - (classNames.length - 1) * horizontalSpacing) / 2) + (idx * horizontalSpacing) + 12;
+                ctx.fillStyle = 'rgba(255,255,255,0.9)';
+                ctx.font = 'bold 20px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(name, x, height - 90);
+            });
+        }
+
+        function drawStudents() {
+            students.forEach(s => {
+                ctx.save();
+                ctx.translate(s.x, s.y);
+                ctx.scale(s.scale, s.scale);
+
+                ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                ctx.beginPath(); ctx.ellipse(0, 6, 5, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+
+                ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2);
+                ctx.fillStyle = s.isGirl ? '#f472b6' : '#60a5fa';
+                ctx.fill();
+                
+                if (s.isReady) {
+                    ctx.strokeStyle = '#fbbf24';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 9px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(s.label, 0, 3);
+                
+                ctx.strokeStyle = 'white';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                if (s.facing === 'up') { ctx.moveTo(0, -10); ctx.lineTo(0, -14); }
+                else if (s.facing === 'left') { ctx.moveTo(-10, 0); ctx.lineTo(-14, 0); }
+                else if (s.facing === 'right') { ctx.moveTo(10, 0); ctx.lineTo(14, 0); }
+                else if (s.facing === 'down') { ctx.moveTo(0, 10); ctx.lineTo(0, 14); }
+                ctx.stroke();
+
+                ctx.restore();
+            });
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, width, height);
+            drawField();
+            update();
+            drawStudents();
+            requestAnimationFrame(animate);
+        }
+
+        entranceBtn.addEventListener('click', () => {
+            if (isAnimating) return;
+            runSequence(entranceSteps);
+        });
+
+        exitBtn.addEventListener('click', () => {
+            if (isAnimating) return;
+            runSequence(exitSteps);
+        });
+
+        resetBtn.addEventListener('click', () => {
+            resetAll();
+        });
+
+        window.addEventListener('resize', init);
+        init();
+        animate();
+    </script>
+</body>
+</html>
